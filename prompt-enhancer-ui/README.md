@@ -1,16 +1,62 @@
-# React + Vite
+# Prompt Enhancer UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A React + Vite web app that turns rough prompt ideas into polished, AI-ready prompts using a server-side Gemini proxy.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Optimize raw prompt ideas into structured prompts
+- Save and switch between named chat sessions
+- Use prompt templates like blog post, product description, code review, and meeting summary
+- Get prompt quality feedback for role, context, task, and output format
+- Copy generated output and export sessions as Markdown
+- Backend proxy protects the Gemini API key from the browser
 
-## React Compiler
+## Setup
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+1. Copy `.env.example` or create `.env` in `prompt-enhancer-ui/`
+2. Add your Gemini API key:
 
-## Expanding the Oxlint configuration
+```env
+GEMINI_API_KEY=your_api_key_here
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+3. Install dependencies:
+
+```bash
+cd prompt-enhancer-ui
+npm install
+```
+
+4. Run the app locally:
+
+```bash
+npm run dev
+```
+
+5. Run the API proxy in another terminal:
+
+```bash
+npm run server
+```
+
+The app uses Vite to proxy `/api` requests to `http://localhost:3000` during development.
+
+## Production
+
+Build the frontend and serve it with the backend:
+
+```bash
+npm run build
+npm start
+```
+
+## Project structure
+
+- `src/App.jsx` — main UI, session state, prompt workflow
+- `src/api/gemini.js` — frontend API wrapper for `/api/optimize` and `/api/generate`
+- `server.js` — Express proxy that sends requests to Gemini
+- `src/promptTemplates.js` — reusable prompt templates
+
+## Why this project stands out
+
+This project is more than a chat UI; it is a prompt engineering assistant that helps users learn how to craft better prompts, save their work, and reuse templates for common tasks.

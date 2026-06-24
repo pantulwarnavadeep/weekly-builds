@@ -1,59 +1,153 @@
 import React, { useState, useRef, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Send, Bot, User, Sparkles, Loader2, Edit3, Check, Menu, Plus } from 'lucide-react';
+import {
+  Send,
+  Bot,
+  User,
+  Sparkles,
+  Loader2,
+  Edit3,
+  Check,
+  Plus,
+  Clipboard,
+  RefreshCcw,
+  BookOpen,
+  ListChecks
+} from 'lucide-react';
 import { optimizePrompt, generateResponse } from './api/gemini';
+import { promptTemplates } from './promptTemplates';
 import './index.css';
 
-function App() {
-  const [messages, setMessages] = useState([
+const STORAGE_KEY = 'prompt-enhancer-ui-sessions';
+
+const defaultSession = {
+  id: 1,
+  name: 'Untitled session',
+  createdAt: new Date().toISOString(),
+  messages: [
     {
       id: 1,
       role: 'assistant',
-      content: 'Hello! I am your Prompt Enhancer. Type a raw, simple idea below, and I will structure it into a high-quality prompt for you to review before we generate the final answer.'
+      content: 'Hello! I am your Prompt Enhancer. Type a raw idea below, and I will structure it into a high-quality prompt for you to review before we generate the final answer.'
     }
-  ]);
+  ]
+};
+
+function loadSessions() {
+  if (typeof window === 'undefined') return [defaultSession];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [defaultSession];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  } catch (error) {
+    console.warn('Failed to load sessions:', error);
+  }
+  return [defaultSession];
+}
+
+function saveSessions(sessions) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+  } catch (error) {
+    console.warn('Failed to save sessions:', error);
+  }
+}
+
+function getPromptQuality(prompt) {
+  const criteria = [
+    { label: 'Role / Persona', test: /role|persona/i },
+    { label: 'Context', test: /context|background|scenario/i },
+    { label: 'Goal / Task', test: /goal|task|objective/i },
+    { label: 'Output Format', test: /format|bullet|list|paragraph|style|tone/i }
+  ];
+
+  return criteria.map((item) => ({
+    label: item.label,
+    passed: item.test.test(prompt)
+  }));
+}
+
+function downloadMarkdown(session) {
+  const markdown = [`# ${session.name}`];
+
+  session.messages.forEach((message) => {
+    markdown.push(`\n---\n\n**${message.role.toUpperCase()}**\n\n${message.content}`);
+  });
+
+  const blob = new Blob([markdown.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${session.name.replace(/[^a-z0-9]+/gi, '_').toLowerCase() || 'session'}.md`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function App() {
+  const [sessions, setSessions] = useState(() => loadSessions());
+  const [activeSessionId, setActiveSessionId] = useState(sessions[0]?.id || defaultSession.id);
   const [input, setInput] = useState('');
+  const [enhancedDraft, setEnhancedDraft] = useState('');
+  const [tone, setTone] = useState('Balanced');
+  const [outputStyle, setOutputStyle] = useState('Detailed');
+  const [selectedTemplate, setSelectedTemplate] = useState(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
-  
-  // The draft of the enhanced prompt currently being edited
-  const [enhancedDraft, setEnhancedDraft] = useState('');
-  
-  const messagesEndRef = useRef(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const messagesEndRef = useRef(null);
+  const activeSession = sessions.find((session) => session.id === activeSessionId) || sessions[0] || defaultSession;
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, enhancedDraft, isEnhancing, isGenerating]);
+    if (!sessions.some((session) => session.id === activeSessionId) && sessions.length > 0) {
+      setActiveSessionId(sessions[0].id);
+    }
+  }, [sessions, activeSessionId]);
 
-  const handleEnhance = async (e) => {
-    e.preventDefault();
+  useEffect(() => {
+    saveSessions(sessions);
+  }, [sessions]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeSession.messages, enhancedDraft, isEnhancing, isGenerating]);
+
+  const addMessage = (message) => {
+    setSessions((prev) => prev.map((session) =>
+      session.id === activeSessionId
+        ? { ...session, messages: [...session.messages, message] }
+        : session
+    ));
+  };
+
+  const handleEnhance = async (event) => {
+    event.preventDefault();
     if (!input.trim() || isEnhancing || isGenerating) return;
 
     const rawInput = input.trim();
     setInput('');
-    
-    // Add the user's raw idea to chat for history
-    setMessages(prev => [...prev, {
+    setSelectedTemplate(null);
+
+    addMessage({
       id: Date.now(),
       role: 'user',
       content: rawInput,
       isRaw: true
-    }]);
+    });
 
     setIsEnhancing(true);
+
     try {
-      const optimized = await optimizePrompt(rawInput);
+      const optimized = await optimizePrompt(rawInput, tone, outputStyle);
       setEnhancedDraft(optimized);
     } catch (error) {
-      setMessages(prev => [...prev, {
+      addMessage({
         id: Date.now(),
         role: 'system',
         content: `Error: ${error.message}`
-      }]);
+      });
     } finally {
       setIsEnhancing(false);
     }
@@ -65,177 +159,265 @@ function App() {
     const finalPrompt = enhancedDraft.trim();
     setEnhancedDraft('');
 
-    // Show the finalized prompt as if the user sent it
-    setMessages(prev => [...prev, {
+    addMessage({
       id: Date.now(),
       role: 'user',
       content: finalPrompt,
       isFinalized: true
-    }]);
+    });
 
     setIsGenerating(true);
+
     try {
       const result = await generateResponse(finalPrompt);
-      setMessages(prev => [...prev, {
+      addMessage({
         id: Date.now(),
         role: 'assistant',
         content: result
-      }]);
+      });
     } catch (error) {
-      setMessages(prev => [...prev, {
+      addMessage({
         id: Date.now(),
         role: 'system',
         content: `Error: ${error.message}`
-      }]);
+      });
     } finally {
       setIsGenerating(false);
     }
   };
 
+  const handleNewSession = () => {
+    const nextSession = {
+      id: Date.now(),
+      name: `Session ${sessions.length + 1}`,
+      createdAt: new Date().toISOString(),
+      messages: [
+        {
+          id: 1,
+          role: 'assistant',
+          content: 'Hello! I am your Prompt Enhancer. Type a raw idea below, and I will structure it into a high-quality prompt for you to review before we generate the final answer.'
+        }
+      ]
+    };
+    setSessions((prev) => [nextSession, ...prev]);
+    setActiveSessionId(nextSession.id);
+    setInput('');
+    setEnhancedDraft('');
+    setSelectedTemplate(null);
+  };
+
+  const handleSelectSession = (sessionId) => {
+    setActiveSessionId(sessionId);
+    setEnhancedDraft('');
+    setSelectedTemplate(null);
+  };
+
+  const handleSelectTemplate = (template) => {
+    setSelectedTemplate(template);
+    setInput(template.example);
+  };
+
+  const handleCopy = async (text) => {
+    await navigator.clipboard.writeText(text);
+  };
+
+  const handleResetFlow = () => {
+    setEnhancedDraft('');
+    setInput('');
+    setSelectedTemplate(null);
+  };
+
   return (
     <div className="app-container">
-      {/* Sidebar */}
-      <div className="sidebar" style={{ width: '260px', backgroundColor: 'var(--surface-color)', borderRight: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', padding: '1rem' }}>
-        <button className="btn btn-secondary" style={{ width: '100%', justifyContent: 'flex-start' }} onClick={() => {
-          setMessages([{ id: 1, role: 'assistant', content: 'Hello! I am your Prompt Enhancer...' }]);
-          setEnhancedDraft('');
-          setInput('');
-        }}>
-          <Plus size={18} /> New Chat
-        </button>
-        <div style={{ marginTop: '2rem', flex: 1, overflowY: 'auto' }}>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Recent</p>
-          {/* Mock history */}
-          <div style={{ padding: '0.5rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem', cursor: 'pointer' }}>Blog about React...</div>
-          <div style={{ padding: '0.5rem 0', color: 'var(--text-secondary)', fontSize: '0.9rem', cursor: 'pointer' }}>Explain quantum physics...</div>
-        </div>
-      </div>
-
-      {/* Main Chat Area */}
-      <div className="main-content" style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-color)', position: 'relative' }}>
-        
-        {/* Header */}
-        <header className="glass-panel" style={{ padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', borderTop: 'none', borderLeft: 'none', borderRight: 'none', borderRadius: 0, zIndex: 10 }}>
-          <h2 style={{ fontSize: '1.2rem', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Sparkles size={20} color="var(--accent-color)" /> Prompt Enhancer UI
-          </h2>
-        </header>
-
-        {/* Chat Feed */}
-        <div className="chat-feed" style={{ flex: 1, overflowY: 'auto', padding: '2rem 10%', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {messages.map(msg => (
-            <div key={msg.id} style={{ display: 'flex', gap: '1rem', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row' }}>
-              <div style={{ 
-                width: '36px', height: '36px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                backgroundColor: msg.role === 'user' ? 'var(--accent-color)' : (msg.role === 'system' ? '#ef4444' : 'var(--surface-color)'),
-                border: msg.role === 'assistant' ? '1px solid var(--border-color)' : 'none'
-              }}>
-                {msg.role === 'user' ? <User size={20} color="#fff" /> : (msg.role === 'system' ? '!' : <Bot size={20} color="var(--text-primary)" />)}
-              </div>
-              <div style={{ 
-                maxWidth: '80%', padding: '1rem 1.25rem', borderRadius: '12px',
-                backgroundColor: msg.role === 'user' ? 'var(--surface-color)' : 'transparent',
-                border: msg.role === 'user' ? '1px solid var(--border-color)' : 'none',
-                color: msg.role === 'system' ? '#ef4444' : 'var(--text-primary)'
-              }}>
-                {msg.isRaw && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Edit3 size={14}/> Raw Input</div>}
-                {msg.isFinalized && <div style={{ fontSize: '0.8rem', color: 'var(--accent-color)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Sparkles size={14}/> Finalized Prompt</div>}
-                <div className="markdown-body">
-                  <ReactMarkdown>{msg.content}</ReactMarkdown>
-                </div>
-              </div>
+      <aside className="sidebar">
+        <div className="sidebar-top">
+          <div className="sidebar-header">
+            <div>
+              <p className="sidebar-label">Sessions</p>
+              <h2>Prompt history</h2>
             </div>
-          ))}
-
-          {/* Loading Enhancing State */}
-          {isEnhancing && (
-            <div style={{ display: 'flex', gap: '1rem' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: 'var(--surface-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-color)' }}>
-                <Bot size={20} color="var(--text-primary)" />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-color)' }}>
-                <Loader2 size={18} className="spin" /> <span>Enhancing your prompt...</span>
-              </div>
-            </div>
-          )}
-
-          {/* Editable Draft Card */}
-          {enhancedDraft && !isGenerating && (
-            <div className="glass-panel" style={{ margin: '1rem 0', padding: '1.5rem', border: '1px solid var(--accent-color)', boxShadow: '0 4px 20px rgba(139, 92, 246, 0.1)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-                <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-color)', fontSize: '1.1rem' }}>
-                  <Sparkles size={18} /> Optimized Prompt Draft
-                </h3>
-                <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Edit below before generating</span>
-              </div>
-              <textarea
-                className="textarea"
-                style={{ minHeight: '200px', backgroundColor: 'rgba(0,0,0,0.2)', marginBottom: '1rem' }}
-                value={enhancedDraft}
-                onChange={(e) => setEnhancedDraft(e.target.value)}
-              />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
-                <button className="btn btn-secondary" onClick={() => setEnhancedDraft('')}>Cancel</button>
-                <button className="btn btn-primary" onClick={handleGenerate}>
-                  <Check size={18} /> Generate Response
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Loading Generation State */}
-          {isGenerating && (
-            <div style={{ display: 'flex', gap: '1rem' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: 'var(--surface-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-color)' }}>
-                <Bot size={20} color="var(--text-primary)" />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)' }}>
-                <Loader2 size={18} className="spin" /> <span>Generating response...</span>
-              </div>
-            </div>
-          )}
-
-          <div ref={messagesEndRef} />
-        </div>
-
-        {/* Input Area */}
-        <div style={{ padding: '1.5rem 10%', backgroundImage: 'linear-gradient(to top, var(--bg-color) 80%, transparent)' }}>
-          <form onSubmit={handleEnhance} style={{ position: 'relative' }}>
-            <textarea
-              className="textarea"
-              style={{ paddingRight: '3rem', minHeight: '60px', height: '60px', overflow: 'hidden' }}
-              placeholder={enhancedDraft ? "Edit the draft above..." : "Type a raw idea (e.g., 'write a blog about React hooks')..."}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={!!enhancedDraft || isEnhancing || isGenerating}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleEnhance(e);
-                }
-              }}
-            />
-            <button 
-              type="submit" 
-              className="btn btn-primary"
-              style={{ position: 'absolute', right: '0.5rem', bottom: '0.5rem', padding: '0.5rem', borderRadius: '8px' }}
-              disabled={!input.trim() || !!enhancedDraft || isEnhancing || isGenerating}
-            >
-              <Send size={18} />
+            <button className="btn btn-secondary sidebar-button" onClick={handleNewSession}>
+              <Plus size={16} /> New session
             </button>
-          </form>
-          <div style={{ textAlign: 'center', marginTop: '0.75rem', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-            AI can make mistakes. Review the enhanced prompt before generating.
+          </div>
+
+          <div className="session-list">
+            {sessions.map((session) => (
+              <button
+                key={session.id}
+                className={`session-card ${session.id === activeSessionId ? 'active' : ''}`}
+                onClick={() => handleSelectSession(session.id)}
+              >
+                <div>
+                  <strong>{session.name}</strong>
+                  <p>{new Date(session.createdAt).toLocaleString()}</p>
+                </div>
+              </button>
+            ))}
           </div>
         </div>
 
-      </div>
-      
-      {/* Spin Animation injected directly for loaders */}
-      <style>{`
-        .spin { animation: spin 1s linear infinite; }
-        @keyframes spin { 100% { transform: rotate(360deg); } }
-      `}</style>
+        <div className="sidebar-section">
+          <div className="sidebar-label-row">
+            <h3>Prompt templates</h3>
+            <ListChecks size={18} />
+          </div>
+          <div className="template-grid">
+            {promptTemplates.map((template) => (
+              <button key={template.id} className="template-card" onClick={() => handleSelectTemplate(template)}>
+                <div className="template-header">
+                  <BookOpen size={16} />
+                  <span>{template.title}</span>
+                </div>
+                <p>{template.description}</p>
+                <small>{template.example}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="main-header">
+          <div>
+            <h1>Prompt Enhancer</h1>
+            <p>Convert rough ideas into polished AI prompts, save sessions, and reuse templates.</p>
+          </div>
+          <div className="header-badge">
+            <Sparkles size={18} /> Prompt engineering made easier
+          </div>
+        </header>
+
+        <section className="chat-grid">
+          <div className="chat-panel">
+            <div className="chat-feed">
+              {activeSession.messages.map((msg) => (
+                <div key={msg.id} className={`chat-message ${msg.role}`}>
+                  <div className="avatar">
+                    {msg.role === 'user' ? <User size={18} /> : msg.role === 'assistant' ? <Bot size={18} /> : '!'}
+                  </div>
+                  <div className="message-card">
+                    <div className="message-meta">
+                      <span>{msg.role === 'assistant' ? 'Assistant' : msg.role === 'system' ? 'System' : 'You'}</span>
+                      {msg.isRaw && <span className="tag">Raw idea</span>}
+                      {msg.isFinalized && <span className="tag success">Final prompt</span>}
+                    </div>
+                    <div className="markdown-body message-content">
+                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    </div>
+                    {msg.role === 'assistant' && (
+                      <button className="copy-link" onClick={() => handleCopy(msg.content)}>
+                        <Clipboard size={14} /> Copy output
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              <div ref={messagesEndRef} />
+            </div>
+          </div>
+
+          <div className="workflow-panel">
+            <div className="panel-card">
+              <div className="panel-header">
+                <h2>Prompt workflow</h2>
+                <span className="panel-tag">Step 1</span>
+              </div>
+              <p>Choose a template, refine the prompt tone and style, then generate a structured prompt for the AI.</p>
+              <div className="quality-summary">
+                <div>
+                  <p className="small-label">Your prompt should cover:</p>
+                  <ul>
+                    <li>Who the AI should be</li>
+                    <li>What the task is</li>
+                    <li>What to output</li>
+                    <li>Any special style</li>
+                  </ul>
+                </div>
+                <div className="score-badge">
+                  <span>Ready</span>
+                </div>
+              </div>
+            </div>
+
+            {enhancedDraft && (
+              <div className="panel-card">
+                <div className="panel-header">
+                  <h2>Quality check</h2>
+                  <span className="panel-tag">Step 2</span>
+                </div>
+                <p>Review the optimized prompt and see if it includes the essential prompt building blocks.</p>
+                <div className="quality-grid">
+                  {getPromptQuality(enhancedDraft).map((item) => (
+                    <div key={item.label} className={`quality-item ${item.passed ? 'passed' : 'missing'}`}>
+                      <span>{item.label}</span>
+                      <span>{item.passed ? '✓' : '✕'}</span>
+                    </div>
+                  ))}
+                </div>
+                <button className="btn btn-secondary" onClick={() => handleCopy(enhancedDraft)}>
+                  <Clipboard size={16} /> Copy optimized prompt
+                </button>
+              </div>
+            )}
+
+            <div className="panel-card">
+              <div className="panel-header">
+                <h2>Prompt options</h2>
+                <span className="panel-tag">Step 3</span>
+              </div>
+              <div className="control-group">
+                <label htmlFor="tone-select">Tone</label>
+                <select id="tone-select" className="select" value={tone} onChange={(e) => setTone(e.target.value)}>
+                  <option>Balanced</option>
+                  <option>Creative</option>
+                  <option>Professional</option>
+                  <option>Concise</option>
+                </select>
+              </div>
+              <div className="control-group">
+                <label htmlFor="output-style">Output style</label>
+                <select id="output-style" className="select" value={outputStyle} onChange={(e) => setOutputStyle(e.target.value)}>
+                  <option>Detailed</option>
+                  <option>Bullet list</option>
+                  <option>Summary</option>
+                  <option>Step-by-step</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="panel-card prompt-input-card">
+              <form onSubmit={handleEnhance} className="prompt-form">
+                <textarea
+                  className="textarea"
+                  placeholder={enhancedDraft ? 'Edit the draft above...' : "Type a raw idea (e.g., 'write a blog about React hooks')..."}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  disabled={!!enhancedDraft || isEnhancing || isGenerating}
+                />
+                <button type="submit" className="btn btn-primary" disabled={!input.trim() || !!enhancedDraft || isEnhancing || isGenerating}>
+                  <Send size={18} /> Enhance prompt
+                </button>
+              </form>
+              {isEnhancing && (
+                <div className="status-row">
+                  <Loader2 className="spin" size={18} /> Enhancing prompt...
+                </div>
+              )}
+              <p className="hint-text">The optimized prompt appears above for review before final generation.</p>
+            </div>
+
+            <div className="panel-footer">
+              <button className="btn btn-secondary" onClick={handleResetFlow}>
+                <RefreshCcw size={16} /> Reset flow
+              </button>
+              <button className="btn btn-secondary" onClick={() => downloadMarkdown(activeSession)}>
+                <Clipboard size={16} /> Export session
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
