@@ -219,7 +219,12 @@ app.post('/api/generate', async (req, res) => {
  * Health check endpoint
  */
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    version: '1.0.0',
+    model: 'gemini-1.5-flash'
+  });
 });
 
 /**
